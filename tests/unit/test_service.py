@@ -257,3 +257,142 @@ def test_service_no_token_raises():
     settings_no_token = Settings(github_token=None)
     with pytest.raises(ValueError, match="No GitHub token"):
         ForkSyncService(settings_no_token)
+
+
+@respx.mock
+def test_delete_stream_deletes_whitelisted_fork(settings):
+    """白名单内的 fork 会被删除，并返回进度。"""
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[_fork_json()])
+    )
+    delete_route = respx.delete(
+        "https://api.github.com/repos/me/project-a"
+    ).mock(return_value=httpx.Response(204))
+
+    svc = ForkSyncService(settings)
+    results = list(svc.delete_stream(["me/project-a"]))
+    svc.close()
+
+    assert len(results) == 1
+    result, current, total = results[0]
+    assert result.success is True
+    assert (current, total) == (1, 1)
+    assert delete_route.called
+
+
+@respx.mock
+def test_delete_stream_rejects_name_outside_fork_list(settings):
+    """不在 fork 列表中的名称返回失败，且不发起 DELETE 请求。"""
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[_fork_json()])
+    )
+    delete_route = respx.delete(
+        "https://api.github.com/repos/attacker/repo"
+    ).mock(return_value=httpx.Response(204))
+
+    svc = ForkSyncService(settings)
+    results = list(svc.delete_stream(["attacker/repo"]))
+    svc.close()
+
+    assert len(results) == 1
+    result, current, total = results[0]
+    assert result.success is False
+    assert result.error_code == "not_in_fork_list"
+    assert (current, total) == (1, 1)
+    assert not delete_route.called
+
+
+@respx.mock
+def test_delete_stream_continues_after_failure(settings):
+    """单个失败不中止整批，结果顺序与请求一致。"""
+    forks = [_fork_json("me/proj-a", "orig/proj-a"), _fork_json("me/proj-b", "orig/proj-b")]
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=forks)
+    )
+    respx.delete("https://api.github.com/repos/me/proj-b").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+    delete_a = respx.delete("https://api.github.com/repos/me/proj-a").mock(
+        return_value=httpx.Response(204)
+    )
+
+    svc = ForkSyncService(settings)
+    results = list(
+        svc.delete_stream(["me/proj-b", "attacker/repo", "me/proj-a"])
+    )
+    svc.close()
+
+    assert [r.repo_full_name for r, _, _ in results] == [
+        "me/proj-b",
+        "attacker/repo",
+        "me/proj-a",
+    ]
+    assert [r.success for r, _, _ in results] == [False, False, True]
+    assert [current for _, current, _ in results] == [1, 2, 3]
+    assert all(total == 3 for _, _, total in results)
+    assert delete_a.called
+
+
+@respx.mock
+def test_delete_stream_does_not_fetch_repo_details(settings):
+    """删除校验只读取列表端点，不应为每个 fork 额外请求详情端点。"""
+    fork_without_parent = {
+        "id": 1,
+        "full_name": "me/project-a",
+        "fork": True,
+        "default_branch": "main",
+        "html_url": "https://github.com/me/project-a",
+    }
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[fork_without_parent])
+    )
+    delete_route = respx.delete(
+        "https://api.github.com/repos/me/project-a"
+    ).mock(return_value=httpx.Response(204))
+
+    svc = ForkSyncService(settings)
+    results = list(svc.delete_stream(["me/project-a"]))
+    svc.close()
+
+    assert len(results) == 1
+    assert results[0][0].success is True
+    assert delete_route.called
+
+
+@respx.mock
+def test_delete_stream_reports_validation_failure(settings):
+    """列表校验失败时返回逐项失败结果，而不是中断或抛异常。"""
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+
+    svc = ForkSyncService(settings)
+    results = list(svc.delete_stream(["me/project-a", "me/project-b"]))
+    svc.close()
+
+    assert len(results) == 2
+    assert all(not result.success for result, _, _ in results)
+    assert all(result.error_code == "validation_failed" for result, _, _ in results)
+    assert [current for _, current, _ in results] == [1, 2]
+    assert all(total == 2 for _, _, total in results)
+
+
+@respx.mock
+def test_delete_stream_respects_exclude_filter(settings):
+    """被 exclude 过滤的仓库不能通过删除白名单。"""
+    settings.exclude = ["me/project-a"]
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[_fork_json()])
+    )
+    delete_route = respx.delete(
+        "https://api.github.com/repos/me/project-a"
+    ).mock(return_value=httpx.Response(204))
+
+    svc = ForkSyncService(settings)
+    results = list(svc.delete_stream(["me/project-a"]))
+    svc.close()
+
+    assert len(results) == 1
+    assert results[0][0].success is False
+    assert results[0][0].error_code == "not_in_fork_list"
+    assert not delete_route.called

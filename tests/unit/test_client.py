@@ -60,6 +60,23 @@ def test_post(client):
 
 
 @respx.mock
+def test_delete_204(client):
+    respx.delete("https://api.github.com/repos/me/project-a").mock(
+        return_value=httpx.Response(204)
+    )
+    assert client.delete("/repos/me/project-a") is None
+
+
+@respx.mock
+def test_delete_403(client):
+    respx.delete("https://api.github.com/repos/me/project-a").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        client.delete("/repos/me/project-a")
+
+
+@respx.mock
 def test_get_404(client):
     respx.get("https://api.github.com/repos/o/r").mock(
         return_value=httpx.Response(404, json={"message": "Not Found"})

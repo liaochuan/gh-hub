@@ -1,12 +1,14 @@
 from collections.abc import AsyncIterator, Iterator
 
+import httpx
 from anyio import create_task_group, Semaphore
 
 from gfs.config import Settings
-from gfs.core.models import DiffResult, RepoInfo, SkippedRepo, SyncResult
+from gfs.core.models import DeleteResult, DiffResult, RepoInfo, SkippedRepo, SyncResult
 from gfs.github.client import GitHubClient
 from gfs.github.compare import compare_fork
-from gfs.github.repos import list_forks
+from gfs.github.delete import delete_fork, delete_fork_by_name
+from gfs.github.repos import list_fork_names, list_forks
 from gfs.github.sync import sync_fork
 
 
@@ -70,6 +72,53 @@ class ForkSyncService:
 
     def sync(self, repo: RepoInfo) -> SyncResult:
         return sync_fork(self.client, repo)
+
+    def delete(self, repo: RepoInfo) -> DeleteResult:
+        return delete_fork(self.client, repo)
+
+    def delete_stream(
+        self, repos_to_delete: list[str]
+    ) -> Iterator[tuple[DeleteResult, int, int]]:
+        """逐个删除白名单内的 fork，并 yield (result, current, total)。
+
+        白名单来自当前账号可访问的 fork 名称列表（应用 include/exclude）；
+        其它名称直接返回失败，不会发出 DELETE 请求。列表校验失败时也以
+        逐项失败结果返回，避免 SSE 建立后直接断开。
+        """
+        total = len(repos_to_delete)
+        try:
+            allowed_names = set(list_fork_names(self.client))
+        except httpx.HTTPStatusError as e:
+            message = f"无法校验 fork 列表（HTTP {e.response.status_code}）"
+            for i, name in enumerate(repos_to_delete, 1):
+                yield DeleteResult(
+                    repo_full_name=name,
+                    success=False,
+                    message=message,
+                    error_code="validation_failed",
+                ), i, total
+            return
+        except httpx.HTTPError:
+            for i, name in enumerate(repos_to_delete, 1):
+                yield DeleteResult(
+                    repo_full_name=name,
+                    success=False,
+                    message="无法校验 fork 列表：网络错误",
+                    error_code="validation_failed",
+                ), i, total
+            return
+
+        for i, name in enumerate(repos_to_delete, 1):
+            if name not in allowed_names or not self.settings.should_process(name):
+                result = DeleteResult(
+                    repo_full_name=name,
+                    success=False,
+                    message="不在当前 fork 白名单中，已跳过",
+                    error_code="not_in_fork_list",
+                )
+            else:
+                result = delete_fork_by_name(self.client, name)
+            yield result, i, total
 
     def sync_all(self) -> list[SyncResult]:
         results: list[SyncResult] = []

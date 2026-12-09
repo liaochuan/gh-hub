@@ -35,6 +35,13 @@ class SyncResult(BaseModel):
     error_code: str | None = None
 
 
+class DeleteResult(BaseModel):
+    repo_full_name: str
+    success: bool
+    message: str
+    error_code: str | None = None
+
+
 class SkippedRepo(BaseModel):
     full_name: str
     reason: str

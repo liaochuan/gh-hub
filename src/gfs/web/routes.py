@@ -246,6 +246,35 @@ def create_router(settings: Settings, token_manager: TokenManager) -> APIRouter:
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @router.post("/api/delete-stream")
+    async def delete_stream(body: dict | None = None):
+        """SSE 流式推送删除进度：逐个推送 (result, current, total)。"""
+        _resolve_token()
+        names = (body or {}).get("repos", [])
+        if not isinstance(names, list) or not names:
+            raise HTTPException(400, "No repositories selected")
+
+        def generate():
+            svc = _service()
+            try:
+                for result, current, total in svc.delete_stream(
+                    [str(name) for name in names]
+                ):
+                    yield _sse_event("progress", {
+                        "result": result.model_dump(),
+                        "current": current,
+                        "total": total,
+                    })
+                yield _sse_event("done", {})
+            finally:
+                svc.close()
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     return router
 
 

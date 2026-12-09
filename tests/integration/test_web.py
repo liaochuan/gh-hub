@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 import respx
@@ -361,3 +363,122 @@ def test_api_sync_all(client):
     data = resp.json()
     assert len(data) == 1
     assert data[0]["success"] is True
+
+
+@respx.mock
+def test_api_delete_stream(client):
+    """SSE delete-stream 端点应推送 progress 和 done 事件。"""
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[_fork_json()])
+    )
+    respx.delete("https://api.github.com/repos/me/project-a").mock(
+        return_value=httpx.Response(204)
+    )
+    with client.stream(
+        "POST", "/api/delete-stream", json={"repos": ["me/project-a"]}
+    ) as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers["content-type"]
+        events = []
+        progress_payloads = []
+        event_type = ""
+        for line in resp.iter_lines():
+            if line.startswith("event: "):
+                event_type = line[7:]
+                events.append(event_type)
+            elif line.startswith("data: ") and event_type == "progress":
+                progress_payloads.append(json.loads(line[6:]))
+        assert "progress" in events
+        assert "done" in events
+        assert progress_payloads[0]["result"]["success"] is True
+        assert progress_payloads[0]["current"] == 1
+        assert progress_payloads[0]["total"] == 1
+
+
+@respx.mock
+def test_api_delete_stream_rejects_empty_selection(client):
+    """空 repos 列表返回 400。"""
+    resp = client.post("/api/delete-stream", json={"repos": []})
+    assert resp.status_code == 400
+
+
+@respx.mock
+def test_api_delete_stream_without_token_returns_401(no_token_client):
+    """无 token 时删除端点返回 401。"""
+    resp = no_token_client.post(
+        "/api/delete-stream", json={"repos": ["me/project-a"]}
+    )
+    assert resp.status_code == 401
+
+
+def _read_sse(resp):
+    """读取 SSE 响应，返回 (事件名列表, 按事件名分组的 data)。"""
+    events = []
+    payloads = {}
+    event_type = ""
+    for line in resp.iter_lines():
+        if line.startswith("event: "):
+            event_type = line[7:]
+            events.append(event_type)
+        elif line.startswith("data: ") and event_type:
+            payloads.setdefault(event_type, []).append(json.loads(line[6:]))
+            event_type = ""
+    return events, payloads
+
+
+@respx.mock
+def test_api_delete_stream_continues_after_failure(client):
+    """流式删除中单个失败应继续处理后续仓库。"""
+    forks = [
+        _fork_json("me/proj-a", "orig/proj-a"),
+        _fork_json("me/proj-b", "orig/proj-b"),
+    ]
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=forks)
+    )
+    respx.delete("https://api.github.com/repos/me/proj-b").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+    respx.delete("https://api.github.com/repos/me/proj-a").mock(
+        return_value=httpx.Response(204)
+    )
+    with client.stream(
+        "POST",
+        "/api/delete-stream",
+        json={"repos": ["me/proj-b", "me/proj-a"]},
+    ) as resp:
+        events, payloads = _read_sse(resp)
+    assert events == ["progress", "progress", "done"]
+    progress = payloads["progress"]
+    assert [p["result"]["success"] for p in progress] == [False, True]
+    assert [p["current"] for p in progress] == [1, 2]
+    assert all(p["total"] == 2 for p in progress)
+
+
+@respx.mock
+def test_api_delete_stream_reports_validation_failure(client):
+    """列表校验失败时仍通过 SSE 返回逐项失败和 done。"""
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+    with client.stream(
+        "POST",
+        "/api/delete-stream",
+        json={"repos": ["me/project-a"]},
+    ) as resp:
+        assert resp.status_code == 200
+        events, payloads = _read_sse(resp)
+    assert events == ["progress", "done"]
+    result = payloads["progress"][0]["result"]
+    assert result["success"] is False
+    assert result["error_code"] == "validation_failed"
+
+
+@respx.mock
+def test_index_contains_batch_delete_controls(client):
+    """首页应包含批量取消 fork 的入口和 SSE 端点引用。"""
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert 'id="btn-delete"' in resp.text
+    assert "deleteSelected()" in resp.text
+    assert "/api/delete-stream" in resp.text

@@ -8,6 +8,18 @@ from gfs.github.client import GitHubClient
 logger = logging.getLogger(__name__)
 
 
+def list_fork_names(client: GitHubClient) -> list[str]:
+    """只返回 fork 的 full_name 列表，不补全 parent 详情。
+
+    供删除等只需要确认「当前账号可访问的 fork」的场景使用，避免为每个
+    fork 额外请求详情端点。
+    """
+    repos = client.get_all(
+        "/user/repos", params={"per_page": 100, "type": "all"}
+    )
+    return [repo["full_name"] for repo in repos if repo.get("fork")]
+
+
 def list_forks(client: GitHubClient) -> tuple[list[RepoInfo], list[SkippedRepo]]:
     """返回 (forks, skipped)。
 

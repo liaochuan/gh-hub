@@ -10,11 +10,12 @@
 - **批量管理**：实时从 GitHub API 读取 fork 列表，支持 `config.yaml` 白名单/黑名单过滤
 - **双模式交互**：
   - **CLI**：基于 Typer + Rich 的命令行界面，支持表格和 JSON 输出
-  - **Web**：基于 FastAPI 的 Web 界面，支持可视化查看差异、单仓/批量同步
+  - **Web**：基于 FastAPI 的 Web 界面，支持可视化查看差异、单仓/批量同步、批量取消 fork
 - **Token 可选**：Web 模式下 `GITHUB_TOKEN` 为可选 — 已配置则直接进入列表界面，未配置则显示登录页面供用户输入 Token（仅保存在服务端内存，重启后需重新登录）
 - **用户信息展示**：Web 界面顶部右侧展示当前登录用户的头像、用户名（可点击跳转 GitHub）和登出按钮。通过环境变量注入 Token 时不显示登出按钮（无法登出环境变量）
 - **SSE 流式加载**：Web 界面先即时渲染仓库列表，再通过 Server-Sent Events 逐个推送 diff 结果，避免长时间空白等待
 - **同步进度可视化**：批量同步时展示进度条、百分比和逐条成功/失败日志
+- **批量取消 fork**：手动勾选任意 fork 后，确认弹窗列出仓库名，逐个删除 GitHub 仓库并汇总成功/失败清单；删除不可恢复，token 需具备 `delete_repo` 或 `Administration: Read and write` 权限
 - **已跳过仓库展示**：因 HTTP 451 等原因无法获取详情的 fork 在页面右上角面板展示，含跳过原因（可通过配置关闭或点击关闭按钮临时隐藏，刷新后恢复）
 - **刷新中状态**：同步成功后对应行显示"刷新中"样式（shimmer 动画 + 按钮禁用），后台刷新完成后自动恢复
 - **状态筛选**：Web 界面支持下拉筛选落后/超前/分叉/同步/错误/刷新中等状态
@@ -183,7 +184,7 @@ $env:GITHUB_TOKEN = "ghp_your_token"
 export GITHUB_TOKEN=ghp_your_token
 ```
 
-**Token 获取方式**：GitHub → Settings → Access → Credentials → Fine-grained personal access tokens，勾选 `Contents: Read and write`、`Workflows: Read and write` 权限。
+**Token 获取方式**：GitHub → Settings → Access → Credentials → Fine-grained personal access tokens，勾选 `Contents: Read and write`、`Workflows: Read and write` 权限。如需使用「批量取消 fork」，还需 `Administration: Read and write`（classic PAT 对应 `delete_repo` scope）；删除操作不可恢复。
 
 ### 2. 配置文件（可选）
 
@@ -401,8 +402,9 @@ Web 模式同时提供 REST API，可供外部调用：
 | `POST` | `/api/repos/{owner}/{repo}/sync` | 同步指定 fork |
 | `POST` | `/api/sync-all` | 批量同步（body: `{"repos": ["owner/repo", ...]}`） |
 | `POST` | `/api/sync-stream` | SSE 流式推送同步进度（逐个） |
+| `POST` | `/api/delete-stream` | SSE 流式删除 fork（body: `{"repos": ["owner/repo", ...]}`，需 `delete_repo` / `Administration: Read and write`） |
 
-> **认证说明**：数据端点（`/api/repos/*`、`/api/sync-*`）需要认证 — 优先使用登录页面输入的运行时 Token，其次使用环境变量中的 `GITHUB_TOKEN`。未认证时返回 `401`。
+> **认证说明**：数据端点（`/api/repos/*`、`/api/sync-*`、`/api/delete-*`）需要认证 — 优先使用登录页面输入的运行时 Token，其次使用环境变量中的 `GITHUB_TOKEN`。未认证时返回 `401`。
 
 示例：
 
@@ -447,7 +449,7 @@ curl -X POST http://127.0.0.1:8000/api/auth/logout
 
 | HTTP 状态码 | 含义 | 建议 |
 |------------|------|------|
-| 403 | 权限不足 | Token 需具备 `repo` 权限 |
+| 403 | 权限不足 | Token 需具备 `repo` 权限；删除 fork 还需 `delete_repo`（classic PAT）或 `Administration: Read and write`（fine-grained PAT） |
 | 404 | 仓库不存在、fork 缺少与上游默认分支同名的分支，或与上游无共同祖先 | 检查仓库名与分支名；必要时手动 `git merge upstream/main` 后推送 |
 | 409 | 合并冲突 | fork 已分叉，需本地解决冲突 |
 | 422 | 同名分支不存在或 token 缺少 `workflow` scope | 先在 fork 中创建与上游默认分支同名的分支；若上游 commit 含 `.github/workflows/` 修改，需在 token 设置中勾选 `workflow` scope |

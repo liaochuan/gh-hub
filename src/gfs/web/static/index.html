@@ -510,6 +510,14 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .modal h2 { color: var(--text); font-size: 17px; letter-spacing: -0.01em; }
 .modal .modal-body { color: var(--text); line-height: 1.65; }
 .modal .modal-body .detail { background: var(--surface-2); border-color: var(--border); color: var(--muted); border-radius: 10px; }
+.delete-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.delete-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
+.delete-list li:last-child { border-bottom: none; }
+.delete-list .delete-reason { color: var(--danger); flex-shrink: 0; }
+.delete-warning { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--warning-soft); border: 1px solid var(--warning-border); color: var(--warning); font-size: 13px; }
+.summary-title { margin: 14px 0 4px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+.summary-title.success { color: var(--success); }
+.summary-title.failed { color: var(--danger); }
 .modal-icon.info { fill: var(--accent); }
 .modal-icon.warning { fill: var(--warning); }
 .modal-icon.success { fill: var(--success); }
@@ -593,6 +601,7 @@ button:focus-visible, select:focus-visible, .search-input:focus-visible, a:focus
     <button class="primary login-btn" onclick="doLogin()" id="login-btn">登录</button>
     <div class="login-hint">
       Token 需具备 <code>repo</code> 权限。若同步含 <code>.github/workflows/</code> 的仓库，还需 <code>workflow</code> 权限。<br>
+      如需使用「取消 fork」删除仓库，还需 <code>delete_repo</code>（classic PAT）或 <code>Administration: Read and write</code>（fine-grained PAT）权限，删除不可恢复。<br>
       <a href="https://github.com/settings/tokens" target="_blank">前往 GitHub 创建 Token →</a><br>
       <span class="login-warning">注意：Token 仅保存在服务端内存中，重启后需重新登录。</span>
     </div>
@@ -655,6 +664,10 @@ button:focus-visible, select:focus-visible, .search-input:focus-visible, a:focus
     <svg class="btn-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41zm-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9z"/><path d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z"/></svg>
     <span id="btn-sync-label">同步选中</span>
   </button>
+  <button onclick="deleteSelected()" class="danger" id="btn-delete">
+    <svg class="btn-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M6.5 1.75a.25.25 0 0 1 .25-.25h2.5a.25.25 0 0 1 .25.25V3h3.25a.75.75 0 0 1 0 1.5h-.58l-.719 8.63A2.25 2.25 0 0 1 9.208 15H6.792a2.25 2.25 0 0 1-2.243-1.87L3.83 4.5H3.25a.75.75 0 0 1 0-1.5H6.5V1.75ZM5.33 4.5l.706 8.474a.75.75 0 0 0 .756.626h2.416a.75.75 0 0 0 .756-.626L10.67 4.5H5.33Z"/></svg>
+    <span id="btn-delete-label">取消 fork</span>
+  </button>
 </div>
 <div id="error" class="error-bar" role="alert" style="display:none;"></div>
 
@@ -681,7 +694,7 @@ button:focus-visible, select:focus-visible, .search-input:focus-visible, a:focus
       <svg aria-hidden="true" focusable="false" class="modal-icon info" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
         <path d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0ZM1.5 8a6.5 6.5 0 1 1 13 0 6.5 6.5 0 0 1-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z"/>
       </svg>
-      同步进度
+      <span id="sync-modal-title-text">同步进度</span>
     </h2>
     <div class="progress-bar" id="sync-progress-bar" role="progressbar" aria-label="同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="sync-progress-fill" style="width:0%"></div></div>
     <div class="progress-info">
@@ -721,6 +734,7 @@ const ICONS = {
 let repos = [];
 let diffMap = {};
 let isStreaming = false;
+let isDeleting = false;
 let skippedRepos = [];
 let skippedDismissed = false;
 let refreshingSet = new Set();
@@ -1090,6 +1104,16 @@ function visibleSelectableBoxes() {
   });
 }
 
+function selectedRepoNames() {
+  return Array.from(document.querySelectorAll('.repo-check:checked')).map((cb) => cb.value);
+}
+
+function syncableSelectedNames() {
+  return selectedRepoNames().filter((name) => {
+    return getRepoBehind(name) > 0 && getRepoStatus(name) !== 'refresh_error';
+  });
+}
+
 function updateSelectionUi() {
   const boxes = visibleSelectableBoxes();
   const checked = boxes.filter((cb) => cb.checked);
@@ -1099,12 +1123,19 @@ function updateSelectionUi() {
     all.indeterminate = checked.length > 0 && checked.length < boxes.length;
     all.disabled = boxes.length === 0;
   }
+  const selected = selectedRepoNames();
+  const syncable = syncableSelectedNames();
   const btn = document.getElementById('btn-sync');
   if (btn) {
-    const total = document.querySelectorAll('.repo-check:checked').length;
     const label = document.getElementById('btn-sync-label');
-    if (label) label.textContent = total > 0 ? `同步选中 (${total})` : '同步选中';
-    btn.disabled = isStreaming || total === 0;
+    if (label) label.textContent = syncable.length > 0 ? `同步选中 (${syncable.length})` : '同步选中';
+    btn.disabled = isStreaming || isDeleting || syncable.length === 0;
+  }
+  const delBtn = document.getElementById('btn-delete');
+  if (delBtn) {
+    const label = document.getElementById('btn-delete-label');
+    if (label) label.textContent = selected.length > 0 ? `取消 fork (${selected.length})` : '取消 fork';
+    delBtn.disabled = isStreaming || isDeleting || selected.length === 0;
   }
 }
 
@@ -1227,7 +1258,7 @@ function render() {
             : ` class="${badgeClass(status)}"`;
           return `
           <tr id="row-${i}">
-            <td class="check-cell"><input type="checkbox" class="repo-check" value="${escapeAttr(r.full_name)}" aria-label="选择 ${escapeAttr(r.full_name)}" onchange="updateSelectionUi()" ${behind > 0 ? '' : 'disabled'}></td>
+            <td class="check-cell"><input type="checkbox" class="repo-check" value="${escapeAttr(r.full_name)}" aria-label="选择 ${escapeAttr(r.full_name)}" onchange="updateSelectionUi()"></td>
             <td class="repo-cell"><a href="${escapeAttr(r.html_url)}" target="_blank" rel="noopener">${escapeHtml(r.full_name)}</a></td>
             <td class="upstream-cell"><a href="https://github.com/${escapeAttr(r.parent_full_name)}" target="_blank" rel="noopener">${escapeHtml(r.parent_full_name)}</a></td>
             <td class="status-cell"><span${badgeAttrs} id="status-${i}"${errorTitle}>${statusCn(status)}</span></td>
@@ -1285,7 +1316,7 @@ function updateRow(fullName) {
     const checkbox = row.querySelector('.repo-check');
     const buttons = row.querySelectorAll('button');
     if (checkbox) {
-      checkbox.disabled = diff.behind_by === 0;
+      checkbox.disabled = refreshingSet.has(fullName);
       if (checkbox.disabled) checkbox.checked = false;
     }
     if (buttons.length >= 2) {
@@ -1653,10 +1684,34 @@ async function syncOne(fullName) {
   }
 }
 
+async function consumeSseStream(resp, onEvent) {
+  if (!resp.body) throw new Error('响应中没有数据流');
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventType = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const rawLine of lines) {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      if (line.startsWith('event: ')) {
+        eventType = line.slice(7);
+      } else if (line.startsWith('data: ') && eventType) {
+        onEvent(eventType, JSON.parse(line.slice(6)));
+        eventType = '';
+      }
+    }
+  }
+}
+
 async function syncSelected() {
-  const selected = Array.from(document.querySelectorAll('.repo-check:checked')).map(cb => cb.value);
+  const selected = syncableSelectedNames();
   if (selected.length === 0) {
-    await infoDialog('提示', '请先选择要同步的仓库');
+    await infoDialog('提示', '请先选择要同步且落后的仓库');
     return;
   }
   const visibleNames = new Set(Array.from(document.querySelectorAll('.repo-check')).filter((cb) => {
@@ -1679,37 +1734,16 @@ async function syncSelected() {
     });
     if (resp.status === 401) { unauthorized = true; handleUnauthorized(); return; }
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    if (!resp.body) throw new Error('响应中没有数据流');
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let eventType = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop();
-      for (const rawLine of lines) {
-        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-        if (line.startsWith('event: ')) {
-          eventType = line.slice(7);
-        } else if (line.startsWith('data: ') && eventType) {
-          const data = JSON.parse(line.slice(6));
-          if (eventType === 'progress') {
-            addSyncLogEntry(data.result);
-            updateSyncProgress(data.current, data.total);
-            if (data.result.success) {
-              collapseDiffRow(data.result.repo_full_name);
-              setRowRefreshing(data.result.repo_full_name);
-              syncedRepos.push(data.result.repo_full_name);
-            }
-          }
-          eventType = '';
-        }
+    await consumeSseStream(resp, (eventType, data) => {
+      if (eventType !== 'progress') return;
+      addSyncLogEntry(data.result);
+      updateSyncProgress(data.current, data.total);
+      if (data.result.success) {
+        collapseDiffRow(data.result.repo_full_name);
+        setRowRefreshing(data.result.repo_full_name);
+        syncedRepos.push(data.result.repo_full_name);
       }
-    }
+    });
   } catch (e) {
     unauthorized = await redirectIfUnauthorized();
     if (!unauthorized) showError(e.message);
@@ -1724,7 +1758,98 @@ async function syncSelected() {
   }
 }
 
-function openSyncModal(total) {
+async function deleteSelected() {
+  const selected = selectedRepoNames();
+  if (selected.length === 0) {
+    await infoDialog('提示', '请先选择要取消的 fork');
+    return;
+  }
+  const namesHtml = selected.map((name) => `<li>${escapeHtml(name)}</li>`).join('');
+  const login = userInfo && userInfo.login ? userInfo.login.toLowerCase() : '';
+  const foreignCount = login
+    ? selected.filter((name) => name.split('/')[0].toLowerCase() !== login).length
+    : 0;
+  const foreignHtml = foreignCount > 0
+    ? `<p class="delete-warning">其中 ${foreignCount} 个仓库不属于当前登录用户，可能是组织或协作者仓库，请确认后再删除。</p>`
+    : '';
+  const ok = await showDialog({
+    icon: 'warning',
+    title: '确认取消 fork',
+    body: `<p>以下 <strong>${selected.length}</strong> 个 fork 将被永久删除：</p>${foreignHtml}<ul class="delete-list">${namesHtml}</ul>`,
+    detail: '删除后无法恢复，仓库及其 Issues、PR、Wiki 等数据都会一并删除。',
+    actions: [
+      { label: '取消', value: false },
+      { label: `删除 ${selected.length} 个仓库`, value: true, danger: true },
+    ],
+  });
+  if (!ok) return;
+
+  isDeleting = true;
+  updateSelectionUi();
+  openSyncModal(selected.length, '删除进度');
+  const results = [];
+  let unauthorized = false;
+  try {
+    const resp = await fetch('/api/delete-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repos: selected }),
+    });
+    if (resp.status === 401) { unauthorized = true; handleUnauthorized(); return; }
+    if (!resp.ok) {
+      let detail = '';
+      try { detail = (await resp.json()).detail || ''; } catch (e) { /* ignore */ }
+      throw new Error(detail || ('HTTP ' + resp.status));
+    }
+    await consumeSseStream(resp, (eventType, data) => {
+      if (eventType !== 'progress') return;
+      results.push(data.result);
+      addSyncLogEntry(data.result);
+      updateSyncProgress(data.current, data.total);
+    });
+  } catch (e) {
+    unauthorized = await redirectIfUnauthorized();
+    if (!unauthorized) showError(e.message);
+  } finally {
+    isDeleting = false;
+    finishSync();
+    updateSelectionUi();
+  }
+  if (unauthorized) return;
+
+  const removed = results.filter((r) => r.success).map((r) => r.repo_full_name);
+  if (removed.length > 0) {
+    const removedSet = new Set(removed);
+    repos = repos.filter((r) => !removedSet.has(r.full_name));
+    for (const name of removed) {
+      delete diffMap[name];
+      expandedDiffs.delete(name);
+      refreshingSet.delete(name);
+    }
+    render();
+  }
+  closeSyncModal();
+  if (results.length > 0) {
+    await showDeleteSummary(results);
+  }
+}
+
+function showDeleteSummary(results) {
+  const succeeded = results.filter((r) => r.success);
+  const failed = results.filter((r) => !r.success);
+  const items = (list, showMessage) => `<ul class="delete-list">${list.map((r) => `<li><span>${escapeHtml(r.repo_full_name)}</span>${showMessage ? `<span class="delete-reason">${escapeHtml(r.message)}</span>` : ''}</li>`).join('')}</ul>`;
+  const body = `<p>成功 <strong>${succeeded.length}</strong> 个，失败 <strong>${failed.length}</strong> 个。</p>` +
+    (succeeded.length ? `<div class="summary-title success">已删除</div>${items(succeeded, false)}` : '') +
+    (failed.length ? `<div class="summary-title failed">失败</div>${items(failed, true)}` : '');
+  return showDialog({
+    icon: failed.length ? 'warning' : 'success',
+    title: '删除完成',
+    body,
+    actions: [{ label: '确定', value: true, primary: true }],
+  });
+}
+
+function openSyncModal(total, title = '同步进度') {
   const modal = document.getElementById('sync-modal');
   syncTrigger = document.activeElement;
   modal.style.display = 'flex';
@@ -1732,7 +1857,11 @@ function openSyncModal(total) {
   document.getElementById('sync-progress-fill').style.width = '0%';
   document.getElementById('sync-progress-info').textContent = `0 / ${total}`;
   document.getElementById('sync-progress-pct').textContent = '0%';
-  document.getElementById('sync-progress-bar').setAttribute('aria-valuenow', '0');
+  const progressBar = document.getElementById('sync-progress-bar');
+  progressBar.setAttribute('aria-valuenow', '0');
+  progressBar.setAttribute('aria-label', title);
+  const titleEl = document.getElementById('sync-modal-title-text');
+  if (titleEl) titleEl.textContent = title;
   document.getElementById('sync-log').innerHTML = '';
   modal.querySelector('.modal').focus();
 }
@@ -1771,7 +1900,7 @@ function closeSyncModal() {
   const target = syncTrigger;
   syncTrigger = null;
   if (focusIfPossible(target)) return;
-  for (const selector of ['#btn-refresh', '#btn-sync', '#status-filter']) {
+  for (const selector of ['#btn-refresh', '#btn-sync', '#btn-delete', '#status-filter']) {
     if (focusIfPossible(document.querySelector(selector))) return;
   }
 }
