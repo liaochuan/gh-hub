@@ -2,7 +2,7 @@ import httpx
 import pytest
 import respx
 
-from gfs.github.client import GitHubClient
+from ghhub.github.client import GitHubClient
 
 
 @pytest.fixture

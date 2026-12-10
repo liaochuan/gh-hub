@@ -2,8 +2,8 @@ import json
 
 import httpx
 
-from gfs.core.models import RepoInfo, SyncResult
-from gfs.github.client import GitHubClient
+from ghhub.core.models import RepoInfo, SyncResult
+from ghhub.github.client import GitHubClient
 
 ERROR_MESSAGES = {
     409: "Merge conflict: fork has diverged, resolve locally",

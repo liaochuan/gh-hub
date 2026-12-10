@@ -1,9 +1,9 @@
 import httpx
 import respx
 
-from gfs.core.models import RepoInfo
-from gfs.github.client import GitHubClient
-from gfs.github.delete import delete_fork
+from ghhub.core.models import RepoInfo
+from ghhub.github.client import GitHubClient
+from ghhub.github.delete import delete_fork
 
 
 def _repo() -> RepoInfo:

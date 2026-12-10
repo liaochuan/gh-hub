@@ -1,134 +1,81 @@
-import httpx
-import respx
-from typer.testing import CliRunner
+﻿from typer.testing import CliRunner
 
-from gfs.cli.app import app
+from ghhub.cli.app import app
 
 runner = CliRunner()
 
 
-def _fork_json(name="me/project-a", parent="original/project-a"):
-    return {
-        "id": 1,
-        "full_name": name,
-        "fork": True,
-        "default_branch": "mine",
-        "html_url": f"https://github.com/{name}",
-        "parent": {"full_name": parent, "default_branch": "main"},
-    }
-
-
-@respx.mock
-def test_list_command(monkeypatch):
+def test_removed_commands_do_not_exist(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
-    respx.get("https://api.github.com/user/repos").mock(
-        return_value=httpx.Response(
-            200,
-            json=[_fork_json("me/a"), _fork_json("me/b")],
-        )
+    for cmd in ("list", "diff", "sync", "delete"):
+        result = runner.invoke(app, [cmd])
+        assert result.exit_code != 0
+
+
+def test_starts_server_without_options(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(
+        "ghhub.web.server.run_server",
+        lambda web_app, host, port, **kwargs: calls.update(host=host, port=port, access_log=kwargs.get("access_log")),
     )
-    result = runner.invoke(app, ["list"])
+    monkeypatch.setattr(
+        "ghhub.web.app.create_app", lambda settings: object()
+    )
+    monkeypatch.setattr("webbrowser.open", lambda url: None)
+    result = runner.invoke(app, [])
     assert result.exit_code == 0
-    assert "me/a" in result.stdout
-    assert "me/b" in result.stdout
+    assert calls == {"host": "127.0.0.1", "port": 8000, "access_log": False}
 
 
-@respx.mock
-def test_list_json_command(monkeypatch):
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
-    respx.get("https://api.github.com/user/repos").mock(
-        return_value=httpx.Response(200, json=[_fork_json()])
+def test_starts_server_with_port(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(
+        "ghhub.web.server.run_server",
+        lambda web_app, host, port, **kwargs: calls.update(host=host, port=port, access_log=kwargs.get("access_log")),
     )
-    result = runner.invoke(app, ["list", "--json"])
+    monkeypatch.setattr(
+        "ghhub.web.app.create_app", lambda settings: object()
+    )
+    monkeypatch.setattr("webbrowser.open", lambda url: None)
+    result = runner.invoke(app, ["--port", "8123"])
     assert result.exit_code == 0
-    assert "me/project-a" in result.stdout
+    assert calls == {"host": "127.0.0.1", "port": 8123, "access_log": False}
 
 
-@respx.mock
-def test_diff_command(monkeypatch):
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
-    respx.get("https://api.github.com/user/repos").mock(
-        return_value=httpx.Response(200, json=[_fork_json()])
+def test_accepts_host(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(
+        "ghhub.web.server.run_server",
+        lambda web_app, host, port, **kwargs: calls.update(host=host, port=port, access_log=kwargs.get("access_log")),
     )
-    respx.get(
-        "https://api.github.com/repos/me/project-a/compare/original:main...main"
-    ).mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "status": "behind",
-                "behind_by": 1,
-                "ahead_by": 0,
-                "commits": [],
-            },
-        )
+    monkeypatch.setattr(
+        "ghhub.web.app.create_app", lambda settings: object()
     )
-    respx.get(
-        "https://api.github.com/repos/me/project-a/compare/main...original:main"
-    ).mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "status": "ahead",
-                "behind_by": 0,
-                "ahead_by": 1,
-                "commits": [
-                    {
-                        "sha": "abc1234",
-                        "commit": {
-                            "message": "feat: upstream change",
-                            "author": {"name": "Alice", "date": "2026-08-15"},
-                        },
-                        "html_url": "https://github.com/o/r/commit/abc1234",
-                    }
-                ],
-            },
-        )
-    )
-    result = runner.invoke(app, ["diff", "me/project-a"])
+    monkeypatch.setattr("webbrowser.open", lambda url: None)
+    result = runner.invoke(app, ["--host", "0.0.0.0", "--port", "8123"])
     assert result.exit_code == 0
-    assert "behind" in result.stdout.lower()
-    assert "compare branch" in result.stdout.lower()
-    assert "compare branch: main" in result.stdout.lower()
-    assert "feat: upstream change" in result.stdout
+    assert calls == {"host": "0.0.0.0", "port": 8123, "access_log": False}
 
 
-@respx.mock
-def test_sync_command_with_yes(monkeypatch):
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
-    respx.get("https://api.github.com/user/repos").mock(
-        return_value=httpx.Response(200, json=[_fork_json()])
-    )
-    respx.get(
-        "https://api.github.com/repos/me/project-a/compare/original:main...main"
-    ).mock(
-        return_value=httpx.Response(
-            200,
-            json={"status": "behind", "behind_by": 1, "ahead_by": 0, "commits": []},
-        )
-    )
-    respx.get(
-        "https://api.github.com/repos/me/project-a/compare/main...original:main"
-    ).mock(
-        return_value=httpx.Response(
-            200,
-            json={"status": "ahead", "behind_by": 0, "ahead_by": 1, "commits": []},
-        )
-    )
-    respx.post(
-        "https://api.github.com/repos/me/project-a/merge-upstream"
-    ).mock(
-        return_value=httpx.Response(
-            200, json={"merge_type": "merge", "commit_message": "ok"}
-        )
-    )
-    result = runner.invoke(app, ["sync", "me/project-a", "--yes"])
+def test_help_lists_connection_options():
+    result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "success" in result.stdout.lower() or "synced" in result.stdout.lower()
+    for option in ("--host", "--port", "--config", "--access-log"):
+        assert option in result.stdout
 
 
-def test_sync_no_token(monkeypatch):
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
-    result = runner.invoke(app, ["list"])
-    assert result.exit_code != 0
+def test_access_log_flag_enables_request_logs(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(
+        "ghhub.web.server.run_server",
+        lambda web_app, host, port, **kwargs: calls.update(
+            host=host, port=port, access_log=kwargs.get("access_log")
+        ),
+    )
+    monkeypatch.setattr(
+        "ghhub.web.app.create_app", lambda settings: object()
+    )
+    monkeypatch.setattr("webbrowser.open", lambda url: None)
+    result = runner.invoke(app, ["--access-log"])
+    assert result.exit_code == 0
+    assert calls["access_log"] is True

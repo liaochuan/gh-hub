@@ -2,9 +2,9 @@ import httpx
 import pytest
 import respx
 
-from gfs.github.client import GitHubClient
-from gfs.github.compare import compare_fork
-from gfs.core.models import RepoInfo, DiffResult
+from ghhub.github.client import GitHubClient
+from ghhub.github.compare import compare_fork
+from ghhub.core.models import RepoInfo, DiffResult
 
 
 @pytest.fixture

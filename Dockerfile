@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.title="github-fork-sync"
-LABEL org.opencontainers.image.description="Sync GitHub forks with upstream, with diff preview"
+LABEL org.opencontainers.image.title="gh-hub"
+LABEL org.opencontainers.image.description="Manage GitHub repositories, stars and fork sync from the browser"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -17,4 +17,4 @@ RUN pip install --no-cache-dir .
 
 EXPOSE 8000
 
-CMD ["gfs", "web", "--port", "8000"]
+CMD ["ghh", "--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "8000"]

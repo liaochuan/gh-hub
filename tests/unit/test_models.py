@@ -1,4 +1,4 @@
-from gfs.core.models import RepoInfo, CommitInfo, DiffResult, SyncResult
+from ghhub.core.models import RepoInfo, CommitInfo, DiffResult, SyncResult
 
 
 def test_repo_info():

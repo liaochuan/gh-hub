@@ -2,7 +2,7 @@
 
 import asyncio
 
-from gfs.web import server
+from ghhub.web import server
 
 
 class _FakeRunner:
@@ -46,9 +46,30 @@ def _patch(monkeypatch, platform: str):
 
     monkeypatch.setattr(server.asyncio, "Runner", make_runner)
     monkeypatch.setattr(server.uvicorn, "Server", make_server)
-    monkeypatch.setattr(server.uvicorn, "Config", lambda app, **kwargs: object())
+
+    def make_config(app, **kwargs):
+        captured["config"] = kwargs
+        return object()
+
+    monkeypatch.setattr(server.uvicorn, "Config", make_config)
     monkeypatch.setattr(server.sys, "platform", platform)
     return captured
+
+
+def test_access_log_disabled_by_default(monkeypatch):
+    captured = _patch(monkeypatch, "linux")
+
+    server.run_server(object(), "127.0.0.1", 8000)
+
+    assert captured["config"]["access_log"] is False
+
+
+def test_access_log_can_be_enabled(monkeypatch):
+    captured = _patch(monkeypatch, "linux")
+
+    server.run_server(object(), "127.0.0.1", 8000, access_log=True)
+
+    assert captured["config"]["access_log"] is True
 
 
 def test_windows_uses_selector_event_loop(monkeypatch):

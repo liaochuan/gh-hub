@@ -2,8 +2,8 @@ import logging
 
 import httpx
 
-from gfs.core.models import CommitInfo, DiffResult, RepoInfo
-from gfs.github.client import GitHubClient
+from ghhub.core.models import CommitInfo, DiffResult, RepoInfo
+from ghhub.github.client import GitHubClient
 
 logger = logging.getLogger(__name__)
 

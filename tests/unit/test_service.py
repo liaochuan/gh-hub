@@ -3,9 +3,9 @@ import httpx
 import pytest
 import respx
 
-from gfs.config import Settings
-from gfs.core.service import ForkSyncService
-from gfs.core.models import DiffResult, SyncResult
+from ghhub.config import Settings
+from ghhub.core.service import GitHubService
+from ghhub.core.models import DiffResult, SyncResult
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def test_list_forks_applies_filter(settings):
         )
     )
     settings.include = ["me/project-a"]
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     forks = svc.list_forks()
     assert len(forks) == 1
     assert forks[0].full_name == "me/project-a"
@@ -86,7 +86,7 @@ def test_diff_all(settings):
             },
         )
     )
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     diffs = svc.diff_all()
     assert len(diffs) == 1
     assert isinstance(diffs[0], DiffResult)
@@ -123,7 +123,7 @@ def test_sync_all_only_behind(settings):
             json={"merge_type": "merge", "commit_message": "ok"},
         )
     )
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = svc.sync_all()
     assert len(results) == 1
     assert results[0].success is True
@@ -143,7 +143,7 @@ def test_sync_all_skips_identical(settings):
             json={"status": "identical", "behind_by": 0, "ahead_by": 0, "commits": []},
         )
     )
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = svc.sync_all()
     assert results == []
     svc.close()
@@ -171,7 +171,7 @@ def test_diff_all_async(settings):
                 200, json={"status": "ahead", "behind_by": 0, "ahead_by": 1, "commits": []}
             )
         )
-    svc = ForkSyncService(settings, max_concurrency=2)
+    svc = GitHubService(settings, max_concurrency=2)
     diffs = anyio.run(svc.diff_all_async)
     assert len(diffs) == 2
     assert diffs[0].repo.full_name == "me/proj-a"
@@ -200,7 +200,7 @@ def test_diff_stream(settings):
             200, json={"status": "ahead", "behind_by": 0, "ahead_by": 1, "commits": []}
         )
     )
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     diffs = list(svc.diff_stream())
     assert len(diffs) == 1
     assert diffs[0].behind_by == 1
@@ -234,7 +234,7 @@ def test_sync_stream(settings):
             200, json={"merge_type": "merge", "commit_message": "ok"},
         )
     )
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(svc.sync_stream(["me/project-a"]))
     assert len(results) == 1
     result, current, total = results[0]
@@ -245,18 +245,18 @@ def test_sync_stream(settings):
 
 
 def test_service_with_runtime_token():
-    """ForkSyncService 接受运行时 token 覆盖 settings 中的 token。"""
+    """GitHubService 接受运行时 token 覆盖 settings 中的 token。"""
     settings_no_token = Settings(github_token=None)
-    svc = ForkSyncService(settings_no_token, token="ghp_runtime_token")
+    svc = GitHubService(settings_no_token, token="ghp_runtime_token")
     assert svc.client._client.headers["Authorization"] == "Bearer ghp_runtime_token"
     svc.close()
 
 
 def test_service_no_token_raises():
-    """无 token 时 ForkSyncService 抛出 ValueError。"""
+    """无 token 时 GitHubService 抛出 ValueError。"""
     settings_no_token = Settings(github_token=None)
     with pytest.raises(ValueError, match="No GitHub token"):
-        ForkSyncService(settings_no_token)
+        GitHubService(settings_no_token)
 
 
 @respx.mock
@@ -269,7 +269,7 @@ def test_delete_stream_deletes_whitelisted_fork(settings):
         "https://api.github.com/repos/me/project-a"
     ).mock(return_value=httpx.Response(204))
 
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(svc.delete_stream(["me/project-a"]))
     svc.close()
 
@@ -290,7 +290,7 @@ def test_delete_stream_rejects_name_outside_fork_list(settings):
         "https://api.github.com/repos/attacker/repo"
     ).mock(return_value=httpx.Response(204))
 
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(svc.delete_stream(["attacker/repo"]))
     svc.close()
 
@@ -316,7 +316,7 @@ def test_delete_stream_continues_after_failure(settings):
         return_value=httpx.Response(204)
     )
 
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(
         svc.delete_stream(["me/proj-b", "attacker/repo", "me/proj-a"])
     )
@@ -350,7 +350,7 @@ def test_delete_stream_does_not_fetch_repo_details(settings):
         "https://api.github.com/repos/me/project-a"
     ).mock(return_value=httpx.Response(204))
 
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(svc.delete_stream(["me/project-a"]))
     svc.close()
 
@@ -366,7 +366,7 @@ def test_delete_stream_reports_validation_failure(settings):
         return_value=httpx.Response(403, json={"message": "Forbidden"})
     )
 
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(svc.delete_stream(["me/project-a", "me/project-b"]))
     svc.close()
 
@@ -388,7 +388,7 @@ def test_delete_stream_respects_exclude_filter(settings):
         "https://api.github.com/repos/me/project-a"
     ).mock(return_value=httpx.Response(204))
 
-    svc = ForkSyncService(settings)
+    svc = GitHubService(settings)
     results = list(svc.delete_stream(["me/project-a"]))
     svc.close()
 
@@ -396,3 +396,137 @@ def test_delete_stream_respects_exclude_filter(settings):
     assert results[0][0].success is False
     assert results[0][0].error_code == "not_in_fork_list"
     assert not delete_route.called
+
+
+def _repo_json(name="me/project-a", owner="me", admin=True, **extra):
+    data = {
+        "full_name": name,
+        "name": name.split("/")[1],
+        "owner": {"login": owner},
+        "description": "demo",
+        "private": False,
+        "fork": False,
+        "archived": False,
+        "disabled": False,
+        "language": "Python",
+        "stargazers_count": 3,
+        "default_branch": "main",
+        "html_url": f"https://github.com/{name}",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "permissions": {"admin": admin, "push": True, "pull": True},
+    }
+    data.update(extra)
+    return data
+
+
+@respx.mock
+def test_list_user_repos_uses_current_login(settings):
+    respx.get("https://api.github.com/user").mock(
+        return_value=httpx.Response(200, json={"login": "me"})
+    )
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[
+            _repo_json("me/a"),
+            _repo_json("org/b", owner="org"),
+        ])
+    )
+    svc = GitHubService(settings)
+    repos = svc.list_user_repos()
+    assert [r.can_manage for r in repos] == [True, False]
+    svc.close()
+
+
+@respx.mock
+def test_rename_repo_rejects_foreign_repo(settings):
+    respx.get("https://api.github.com/user").mock(
+        return_value=httpx.Response(200, json={"login": "me"})
+    )
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[_repo_json("org/b", owner="org")])
+    )
+    svc = GitHubService(settings)
+    result = svc.rename_repo("org/b", "c")
+    assert result.success is False
+    assert result.error_code == "not_manageable"
+    svc.close()
+
+
+@respx.mock
+def test_delete_repo_stream_rejects_non_manageable(settings):
+    respx.get("https://api.github.com/user").mock(
+        return_value=httpx.Response(200, json={"login": "me"})
+    )
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[
+            _repo_json("me/a"),
+            _repo_json("org/b", owner="org"),
+        ])
+    )
+    respx.delete("https://api.github.com/repos/me/a").mock(
+        return_value=httpx.Response(204)
+    )
+    svc = GitHubService(settings)
+    results = list(svc.delete_repo_stream(["org/b", "me/a"]))
+    assert results[0][0].success is False
+    assert results[0][0].error_code == "not_manageable"
+    assert results[1][0].success is True
+    svc.close()
+
+
+@respx.mock
+def test_unstar_stream_skips_non_starred(settings):
+    respx.get("https://api.github.com/user/starred").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    svc = GitHubService(settings)
+    results = list(svc.unstar_stream(["someone/cool"]))
+    assert results[0][0].success is False
+    assert results[0][0].error_code == "not_starred"
+    svc.close()
+
+
+@respx.mock
+def test_unstar_stream_removes_starred(settings):
+    respx.get("https://api.github.com/user/starred").mock(
+        return_value=httpx.Response(200, json=[_repo_json("someone/cool")])
+    )
+    respx.delete("https://api.github.com/user/starred/someone/cool").mock(
+        return_value=httpx.Response(204)
+    )
+    svc = GitHubService(settings)
+    results = list(svc.unstar_stream(["someone/cool"]))
+    assert results[0][0].success is True
+    svc.close()
+
+
+@respx.mock
+def test_unstar_stream_reports_unauthorized(settings):
+    respx.get("https://api.github.com/user/starred").mock(
+        return_value=httpx.Response(200, json=[_repo_json("someone/cool")])
+    )
+    respx.delete("https://api.github.com/user/starred/someone/cool").mock(
+        return_value=httpx.Response(401, json={"message": "Bad credentials"})
+    )
+    svc = GitHubService(settings)
+    results = list(svc.unstar_stream(["someone/cool"]))
+    assert results[0][0].success is False
+    assert results[0][0].error_code == "unauthorized"
+    svc.close()
+
+
+@respx.mock
+def test_delete_repo_stream_reports_unauthorized(settings):
+    respx.get("https://api.github.com/user").mock(
+        return_value=httpx.Response(200, json={"login": "me"})
+    )
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[_repo_json("me/a")])
+    )
+    respx.delete("https://api.github.com/repos/me/a").mock(
+        return_value=httpx.Response(401, json={"message": "Bad credentials"})
+    )
+    svc = GitHubService(settings)
+    results = list(svc.delete_repo_stream(["me/a"]))
+    assert results[0][0].success is False
+    assert results[0][0].error_code == "unauthorized"
+    svc.close()

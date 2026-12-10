@@ -1,13 +1,14 @@
 import json
+import re
 from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
-from gfs.config import Settings
-from gfs.core.service import ForkSyncService
-from gfs.github.client import GitHubClient
+from ghhub.config import Settings
+from ghhub.core.service import GitHubService
+from ghhub.github.client import GitHubClient
 
 
 class TokenManager:
@@ -45,8 +46,16 @@ def create_router(settings: Settings, token_manager: TokenManager) -> APIRouter:
             return "runtime"
         return "env"
 
-    def _service() -> ForkSyncService:
-        return ForkSyncService(settings, token=_resolve_token())
+    def _service() -> GitHubService:
+        return GitHubService(settings, token=_resolve_token())
+
+    def _preflight_github() -> None:
+        """在 SSE 响应头发出前验证 Token，保证失效 Token 能返回 401。"""
+        svc = _service()
+        try:
+            svc.current_login()
+        finally:
+            svc.close()
 
     # ===== 认证端点 =====
 
@@ -129,6 +138,11 @@ def create_router(settings: Settings, token_manager: TokenManager) -> APIRouter:
 
     # ===== 页面 =====
 
+    @router.get("/health")
+    async def health():
+        """健康检查端点。"""
+        return {"status": "ok"}
+
     @router.get("/", response_class=HTMLResponse)
     async def index():
         html_path = Path(__file__).parent / "static" / "index.html"
@@ -138,6 +152,114 @@ def create_router(settings: Settings, token_manager: TokenManager) -> APIRouter:
         )
 
     # ===== 数据端点 =====
+
+    @router.get("/api/repos/all")
+    async def list_all_user_repos():
+        """返回当前账号可访问的全部仓库。"""
+        svc = _service()
+        try:
+            repos = svc.list_user_repos()
+        finally:
+            svc.close()
+        return {"repos": [r.model_dump() for r in repos]}
+
+    @router.get("/api/stars")
+    async def list_starred_repos():
+        """返回当前账号 Star 的全部仓库。"""
+        svc = _service()
+        try:
+            repos = svc.list_starred_repos()
+        finally:
+            svc.close()
+        return {"repos": [r.model_dump() for r in repos]}
+
+    @router.post("/api/stars/unstar-stream")
+    async def unstar_stream(body: dict | None = None):
+        """SSE 流式推送取消 Star 进度。"""
+        _resolve_token()
+        names = (body or {}).get("repos", [])
+        if (
+            not isinstance(names, list)
+            or not names
+            or any(not isinstance(n, str) or not n for n in names)
+        ):
+            raise HTTPException(400, "No repositories selected")
+        svc = _service()
+        try:
+            allowed = {r.full_name for r in svc.list_starred_repos()}
+        finally:
+            svc.close()
+
+        def generate():
+            svc = _service()
+            try:
+                for result, current, total in svc.unstar_stream(
+                    names, allowed
+                ):
+                    yield _sse_event("progress", {
+                        "result": result.model_dump(),
+                        "current": current,
+                        "total": total,
+                    })
+                yield _sse_event("done", {})
+            finally:
+                svc.close()
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @router.post("/api/repos/{owner}/{repo}/rename")
+    async def rename_repo_endpoint(owner: str, repo: str, body: dict):
+        """重命名仓库；仅允许操作自己拥有且具备 admin 权限的仓库。"""
+        _resolve_token()
+        new_name = str((body or {}).get("new_name", "")).strip()
+        if (
+            new_name in (".", "..")
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", new_name)
+        ):
+            raise HTTPException(400, "Invalid repository name")
+        svc = _service()
+        try:
+            return svc.rename_repo(
+                f"{owner}/{repo}", new_name
+            ).model_dump()
+        finally:
+            svc.close()
+
+    @router.post("/api/repos/delete-stream")
+    async def delete_repo_stream(body: dict | None = None):
+        """SSE 流式推送全部仓库删除进度。"""
+        _resolve_token()
+        names = (body or {}).get("repos", [])
+        if (
+            not isinstance(names, list)
+            or not names
+            or any(not isinstance(n, str) or not n for n in names)
+        ):
+            raise HTTPException(400, "No repositories selected")
+        _preflight_github()
+
+        def generate():
+            svc = _service()
+            try:
+                for result, current, total in svc.delete_repo_stream(names):
+                    yield _sse_event("progress", {
+                        "result": result.model_dump(),
+                        "current": current,
+                        "total": total,
+                    })
+                yield _sse_event("done", {})
+            finally:
+                svc.close()
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @router.get("/api/repos/basic")
     async def list_repos_basic():
@@ -253,6 +375,7 @@ def create_router(settings: Settings, token_manager: TokenManager) -> APIRouter:
         names = (body or {}).get("repos", [])
         if not isinstance(names, list) or not names:
             raise HTTPException(400, "No repositories selected")
+        _preflight_github()
 
         def generate():
             svc = _service()

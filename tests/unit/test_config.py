@@ -3,14 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from gfs.config import Settings, load_settings
+from ghhub.config import Settings, load_settings
 
 
 def test_settings_from_env(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     s = Settings.from_env()
     assert s.github_token == "ghp_test_token"
     assert s.web_port == 8000
@@ -21,7 +21,7 @@ def test_settings_from_env(monkeypatch):
 def test_settings_missing_token_returns_none(monkeypatch):
     """from_env 在缺少 token 时不再抛错，github_token 为 None。"""
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     s = Settings.from_env()
     assert s.github_token is None
 
@@ -29,7 +29,7 @@ def test_settings_missing_token_returns_none(monkeypatch):
 def test_require_token_raises_when_missing(monkeypatch):
     """require_token 在 token 为 None 时抛出 ValueError。"""
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     s = Settings.from_env()
     with pytest.raises(ValueError, match="GITHUB_TOKEN"):
         s.require_token()
@@ -38,7 +38,7 @@ def test_require_token_raises_when_missing(monkeypatch):
 def test_require_token_returns_token_when_present(monkeypatch):
     """require_token 在 token 存在时返回 token。"""
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     s = Settings.from_env()
     assert s.require_token() == "ghp_test_token"
 
@@ -47,7 +47,7 @@ def test_load_settings_with_config(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     config_file = tmp_path / "config.yaml"
     config_file.write_text(
         "include:\n  - my-fork/project-a\nweb_port: 9000\n"
@@ -56,15 +56,37 @@ def test_load_settings_with_config(tmp_path, monkeypatch):
     assert s.github_token == "ghp_test_token"
     assert s.web_port == 9000
     assert s.include == ["my-fork/project-a"]
-    assert s.exclude == []
+    assert s.exclude is None
     assert s.proxy is None
+
+
+def test_config_without_include_does_not_filter(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("web_port: 9000\n")
+    s = load_settings(config_path=str(config_file))
+    assert s.include is None
+    assert s.exclude is None
+    assert s.should_process("any/repo") is True
+
+
+def test_empty_include_and_exclude_do_not_filter(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("include: []\nexclude: []\n")
+    s = load_settings(config_path=str(config_file))
+    assert s.include is None
+    assert s.exclude is None
+    assert s.should_process("any/repo") is True
 
 
 def test_load_settings_no_config_file(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     s = load_settings(config_path=str(tmp_path / "nonexistent.yaml"))
     assert s.include is None
     assert s.exclude is None
@@ -135,7 +157,7 @@ def test_load_settings_show_skipped_default(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     config_file = tmp_path / "config.yaml"
     config_file.write_text("web_port: 8000\n")
     s = load_settings(config_path=str(config_file))
@@ -146,7 +168,7 @@ def test_load_settings_show_skipped_false(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
-    monkeypatch.setattr("gfs.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("ghhub.config.load_dotenv", lambda: None)
     config_file = tmp_path / "config.yaml"
     config_file.write_text("show_skipped: false\n")
     s = load_settings(config_path=str(config_file))

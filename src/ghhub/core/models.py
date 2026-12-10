@@ -45,3 +45,38 @@ class DeleteResult(BaseModel):
 class SkippedRepo(BaseModel):
     full_name: str
     reason: str
+
+
+class UserRepo(BaseModel):
+    full_name: str
+    name: str
+    owner: str
+    description: str | None = None
+    private: bool = False
+    fork: bool = False
+    archived: bool = False
+    disabled: bool = False
+    language: str | None = None
+    stargazers_count: int = 0
+    default_branch: str = "main"
+    html_url: str
+    updated_at: str | None = None
+    can_manage: bool = False
+
+
+class StarredRepo(BaseModel):
+    full_name: str
+    owner: str
+    description: str | None = None
+    language: str | None = None
+    stargazers_count: int = 0
+    html_url: str
+    updated_at: str | None = None
+
+
+class RenameResult(BaseModel):
+    repo_full_name: str
+    new_full_name: str | None = None
+    success: bool
+    message: str
+    error_code: str | None = None

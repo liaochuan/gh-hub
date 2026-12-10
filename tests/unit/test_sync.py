@@ -2,9 +2,9 @@ import httpx
 import pytest
 import respx
 
-from gfs.github.client import GitHubClient
-from gfs.github.sync import sync_fork
-from gfs.core.models import RepoInfo, SyncResult
+from ghhub.github.client import GitHubClient
+from ghhub.github.sync import sync_fork
+from ghhub.core.models import RepoInfo, SyncResult
 
 
 @pytest.fixture

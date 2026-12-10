@@ -2,9 +2,10 @@ import httpx
 import pytest
 import respx
 
-from gfs.github.client import GitHubClient
-from gfs.github.repos import list_forks
-from gfs.core.models import RepoInfo, SkippedRepo
+from ghhub.github.client import GitHubClient
+from ghhub.github.repos import list_forks
+from ghhub.github.user_repos import list_user_repos
+from ghhub.core.models import RepoInfo, SkippedRepo
 
 
 @pytest.fixture
@@ -172,3 +173,53 @@ def test_list_forks_skips_when_detail_fetch_fails(client):
     assert len(skipped) == 1
     assert skipped[0].full_name == "me/blocked"
     assert "451" in skipped[0].reason
+
+
+def _repo_json(name="me/project-a", owner="me", admin=True, **extra):
+    data = {
+        "full_name": name,
+        "name": name.split("/")[1],
+        "owner": {"login": owner},
+        "description": "demo",
+        "private": False,
+        "fork": False,
+        "archived": False,
+        "disabled": False,
+        "language": "Python",
+        "stargazers_count": 3,
+        "default_branch": "main",
+        "html_url": f"https://github.com/{name}",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "permissions": {"admin": admin, "push": True, "pull": True},
+    }
+    data.update(extra)
+    return data
+
+
+@respx.mock
+def test_list_user_repos_maps_fields_and_manage_flag():
+    respx.get("https://api.github.com/user/repos").mock(
+        return_value=httpx.Response(200, json=[
+            _repo_json("me/a"),
+            _repo_json("org/b", owner="org", admin=True),
+        ])
+    )
+    repos = list_user_repos(GitHubClient("tok"), "me")
+    assert [r.full_name for r in repos] == ["me/a", "org/b"]
+    assert repos[0].can_manage is True
+    assert repos[1].can_manage is False
+    assert repos[0].language == "Python"
+
+
+@respx.mock
+def test_list_user_repos_follows_pagination():
+    respx.get("https://api.github.com/user/repos").mock(side_effect=[
+        httpx.Response(
+            200,
+            json=[_repo_json("me/a")],
+            headers={"Link": '<https://api.github.com/user/repos?page=2>; rel="next"'},
+        ),
+        httpx.Response(200, json=[_repo_json("me/b")]),
+    ])
+    repos = list_user_repos(GitHubClient("tok"), "me")
+    assert [r.full_name for r in repos] == ["me/a", "me/b"]

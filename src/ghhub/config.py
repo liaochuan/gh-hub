@@ -42,8 +42,8 @@ def load_settings(config_path: str | None = None) -> Settings:
     if config_path and Path(config_path).exists():
         with open(config_path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
-        settings.include = data.get("include", [])
-        settings.exclude = data.get("exclude", [])
+        settings.include = data.get("include") or None
+        settings.exclude = data.get("exclude") or None
         if "web_port" in data:
             settings.web_port = data["web_port"]
         if "proxy" in data:

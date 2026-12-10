@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 SERVER_SCRIPT = """
 import sys
 
-from gfs.web.server import run_server
+from ghhub.web.server import run_server
 
 
 async def app(scope, receive, send):

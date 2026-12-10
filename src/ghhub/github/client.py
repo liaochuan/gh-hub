@@ -52,6 +52,9 @@ class GitHubClient:
     def post(self, path: str, *, json: dict | None = None) -> dict:
         return self._request("POST", path, json=json).json()
 
+    def patch(self, path: str, *, json: dict | None = None) -> dict:
+        return self._request("PATCH", path, json=json).json()
+
     def delete(self, path: str) -> None:
         self._request("DELETE", path)
 

@@ -1,7 +1,7 @@
 import httpx
 
-from gfs.core.models import DeleteResult, RepoInfo
-from gfs.github.client import GitHubClient
+from ghhub.core.models import DeleteResult, RepoInfo
+from ghhub.github.client import GitHubClient
 
 
 def delete_fork(client: GitHubClient, repo: RepoInfo) -> DeleteResult:
@@ -20,6 +20,8 @@ def delete_fork_by_name(client: GitHubClient, full_name: str) -> DeleteResult:
         )
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
+        if code == 401:
+            raise
         if code == 403:
             if e.response.headers.get("X-RateLimit-Remaining") == "0":
                 return DeleteResult(
