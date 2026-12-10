@@ -1,19 +1,37 @@
 # gh-hub
 
-一个基于 GitHub REST API 的仓库管理面板：在浏览器里直接查看当前账号的全部仓库和 Star 项目，并保留 fork 差异预览、同步与批量删除能力。
+一个基于 GitHub REST API 的仓库管理面板：在浏览器里查看当前账号的全部仓库和 Star 项目，管理仓库改名与删除，并保留 fork 差异预览、同步与批量取消能力。
 
 ## 功能特性
 
-- **全部仓库**：打开页面即可看到当前账号可访问的全部仓库，支持搜索、按更新时间点击表头排序、点击跳转 GitHub。
+- **全部仓库**：展示当前账号可访问的全部仓库，支持按仓库名/描述搜索、按更新时间排序、点击跳转 GitHub，并用徽章标记私有、归档与 fork。
 - **仓库操作**：对自己拥有且具备 admin 权限的仓库可改名、删除；删除需要输入完整仓库名二次确认，不可恢复。
 - **Star 项目**：查看当前账号 Star 的全部仓库，展示描述、语言、Star 数与更新时间；支持按 Stars / 更新时间排序，以及单个或批量取消 Star。
-- **Fork 差览**：按上游默认分支同名分支对比，展示落后/超前的 commit 列表。
+- **Fork 差异**：按上游默认分支同名分支对比，展示落后/超前的 commit 数量与提交详情。
 - **安全同步**：通过 GitHub `merge-upstream` API 执行同步，无需本地 git 操作。
 - **批量管理**：Fork 页支持单仓/批量同步、批量取消 fork，并展示逐条进度。
-- **SSE 流式加载**：仓库列表和 diff 结果逐步推送，避免长时间空白等待。
+- **SSE 流式进度**：Fork 差异、同步、删除与取消 Star 通过 Server-Sent Events 逐条推送，避免长时间空白等待。
 - **登录页**：未配置 Token 时可在页面输入；运行时 Token 仅保存在服务端内存。
-- **网络代理**：支持 HTTP/HTTPS/SOCKS5 代理。
+- **网络代理**：支持 HTTP/HTTPS 代理（SOCKS5 需额外安装 `httpx[socks]`）。
 - **Docker 部署**：提供 Dockerfile，仅以 Web 模式运行。
+
+## 界面预览
+
+**登录页**（未配置 Token 时显示）
+
+![登录页](images/login.png)
+
+**全部仓库**（搜索、排序、改名与删除）
+
+![全部仓库](images/all.png)
+
+**Star 项目**（本地排序、单个或批量取消 Star）
+
+![Star 项目](images/star.png)
+
+**Fork 同步**（统计卡片、状态筛选与差异预览）
+
+![Fork 同步](images/fork.png)
 
 ## 界面入口
 
@@ -30,7 +48,7 @@
 ### 前置要求
 
 - Python >= 3.11
-- GitHub Personal Access Token
+- GitHub Personal Access Token（classic PAT 或 fine-grained PAT）
   - Web 模式可选：未设置时启动后显示登录页
   - 读取公开仓库至少需要 `public_repo`；私有仓库、同步 fork 需要 `repo`
   - 改名/删除自己拥有的仓库需要该仓库的 admin 权限；删除还需 `delete_repo`（classic PAT）或 `Administration: Read and write`（fine-grained PAT）
@@ -135,6 +153,8 @@ proxy: https://proxy.example.com
 proxy: socks5://127.0.0.1:1080
 ```
 
+`http://` 与 `https://` 代理开箱即用；使用 `socks5://` 前需额外安装 SOCKS 支持：`pip install "httpx[socks]"`。
+
 ### Docker
 
 ```bash
@@ -175,8 +195,12 @@ docker run -d \
 ### Fork 同步
 
 - 实时读取当前账号的 fork 列表，按 `include` / `exclude` 过滤。
-- 展示落后/超前 commit、同步状态、跳过仓库面板。
-- 支持查看差异、单仓同步、批量同步、批量取消 fork。
+- 顶部统计卡片展示全部仓库/落后/分叉/超前/错误/已同步数量，点击卡片可按该状态筛选。
+- 支持按仓库名或上游搜索，按状态筛选，以及按落后数、超前数、名称或状态排序。
+- 展示落后/超前 commit 与同步状态，可展开查看提交详情。
+- 支持查看差异、单仓同步、批量同步、批量取消 fork；同步与取消均逐条显示进度。
+- 无法获取详情的 fork 会进入「已跳过」面板并显示原因；可通过 `show_skipped: false` 关闭。
+- 取消 fork 会直接删除 GitHub 上的 fork 仓库，不可恢复。
 - 在全部仓库页改名或删除 fork 后，切回 Fork 页会自动重新拉取列表。
 
 ## API 接口
@@ -193,7 +217,7 @@ docker run -d \
 | `GET` | `/api/stars` | 当前账号 Star 的全部仓库 |
 | `POST` | `/api/stars/unstar-stream` | SSE 流式取消 Star（body: `{"repos": [...]}`） |
 | `POST` | `/api/repos/{owner}/{repo}/rename` | 重命名仓库（body: `{"new_name": "..."}`） |
-| `POST` | `/api/repos/delete-stream` | SSE 流式删除仓库 |
+| `POST` | `/api/repos/delete-stream` | SSE 流式删除自己拥有的仓库（全部仓库页） |
 | `GET` | `/api/repos/basic` | fork 列表与跳过仓库（不含 diff） |
 | `GET` | `/api/repos` | 全部 fork 及差异信息 |
 | `GET` | `/api/repos/stream` | SSE 流式推送 diff |
@@ -201,9 +225,11 @@ docker run -d \
 | `POST` | `/api/repos/{owner}/{repo}/sync` | 同步指定 fork |
 | `POST` | `/api/sync-all` | 批量同步 |
 | `POST` | `/api/sync-stream` | SSE 流式推送同步进度 |
-| `POST` | `/api/delete-stream` | SSE 流式删除 fork |
+| `POST` | `/api/delete-stream` | SSE 流式删除 fork（Fork 同步页） |
 
 数据端点需要认证：优先使用登录页输入的运行时 Token，其次使用环境变量 `GITHUB_TOKEN`；未认证返回 `401`。
+
+SSE 端点会推送 `diff`（逐条差异）或 `progress`（逐条操作进度）事件，全部完成后推送一次 `done`。
 
 ## 错误处理
 
@@ -214,17 +240,21 @@ docker run -d \
 | 404 | 仓库不存在、缺少同名分支或无共同祖先 | 检查仓库名与分支名 |
 | 409 | 合并冲突 | fork 已分叉，需要本地解决 |
 | 422 | 同名分支不存在、名称冲突或缺少 `workflow` scope | 按错误信息处理 |
+| 502 | 无法连接 GitHub，或 GitHub 返回 5xx | 检查网络/代理，稍后重试 |
 
 ## 项目结构
 
 ```text
 gh-hub/
 ├── src/ghhub/
-│   ├── cli/app.py             # ghh 命令（仅 web）
+│   ├── cli/app.py             # ghh 命令（仅启动 Web）
 │   ├── web/
 │   │   ├── app.py             # FastAPI 应用工厂与 GitHub 错误映射
 │   │   ├── routes.py          # API 路由、SSE、TokenManager
-│   │   └── static/index.html  # 单页前端（三个 tab）
+│   │   ├── server.py          # Uvicorn 启动（Windows 事件循环适配）
+│   │   └── static/
+│   │       ├── index.html     # 单页前端（三个入口）
+│   │       └── favicon.svg
 │   ├── core/
 │   │   ├── models.py          # Pydantic 模型
 │   │   └── service.py         # GitHubService 业务编排
@@ -233,11 +263,13 @@ gh-hub/
 │   │   ├── repos.py           # fork 发现与跳过收集
 │   │   ├── user_repos.py      # 全部仓库
 │   │   ├── stars.py           # Star 项目与取消 Star
-│   │   ├── manage.py          # 改名与删除
+│   │   ├── manage.py          # 仓库改名与删除
+│   │   ├── delete.py          # fork 删除
 │   │   ├── compare.py         # 差异对比
 │   │   └── sync.py            # 同步执行
 │   └── config.py              # 配置加载
 ├── tests/
+├── images/                    # README 截图
 ├── Dockerfile
 ├── config.yaml
 ├── .env.example
@@ -247,10 +279,12 @@ gh-hub/
 ## 开发
 
 ```powershell
-pytest -q
-pytest -q --ignore=tests/integration/test_web_server.py
-pytest -v --cov=ghhub --cov-report=term-missing
+pytest -q                                                # 全量测试，本机约 3 分钟
+pytest -q --ignore=tests/integration/test_web_server.py  # 跳过 Windows 专用回归测试
+pytest -q --cov=ghhub --cov-report=term-missing
 ```
+
+`tests/integration/test_web_server.py` 会启动真实子进程，仅支持 Windows。
 
 技术栈：httpx、Typer、FastAPI、Uvicorn、Pydantic v2、python-dotenv、PyYAML；测试使用 pytest + respx。
 
